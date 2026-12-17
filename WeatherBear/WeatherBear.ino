@@ -1,5 +1,6 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_TFTLCD_NanoOnly.h>
+#include <vector>
 #include "BearAssets.h"
 
 // Adafruit 3.5-inch HX8357D TFT control pins. The 8-bit data bus remains on
@@ -34,7 +35,7 @@ Adafruit_TFTLCD tft(LCD_CS, LCD_CD, LCD_WR, LCD_RD, LCD_RESET);
 // wiring instead.
 arduino::UART Esp32Link(D1, D0);
 
-char receiveBuffer[64];
+char receiveBuffer[128];
 size_t receiveLength = 0;
 char lastMessage[64] = "No response yet";
 uint32_t packetsReceived = 0;
@@ -48,34 +49,23 @@ enum class WeatherOutfit : uint8_t {
 };
 
 struct WeatherSnapshot {
-  const char *city;
-  const char *country;
-  const char *localTime;
+  char city[24];
+  char country[24];
+  char localTime[10];
   float temperatureF;
   float highF;
   float lowF;
-  float precipitationIn;
+  bool hasPrecipitation;
   uint8_t humidityPercent;
   bool isDay;
 };
 
-// Nano-only placeholders. Future ESP32 weather packets can populate these same
-// fields without changing the display or outfit-selection code.
-const WeatherSnapshot WEATHER_LOCATIONS[] = {
-    {"Longyearbyen", "Norway", "12:10 AM",
-     -4.0f, 1.0f, -12.0f, 0.00f, 71, false},
-    {"Amherst", "Massachusetts", "9:15 AM",
-     54.0f, 60.0f, 38.0f, 0.00f, 55, true},
-    {"Sao Paulo", "Brazil", "3:45 PM",
-     86.4f, 90.0f, 72.0f, 0.00f, 63, true},
-    {"Bracigliano", "Italy", "7:30 PM",
-     68.0f, 74.0f, 55.0f, 0.00f, 58, false},
-    {"Long Beach", "California", "6:15 AM",
-     72.0f, 76.0f, 61.0f, 0.00f, 67, true},
-};
-constexpr uint8_t LOCATION_COUNT =
-    sizeof(WEATHER_LOCATIONS) / sizeof(WEATHER_LOCATIONS[0]);
-uint8_t selectedLocationIndex = 1;  // Start on Amherst.
+std::vector<WeatherSnapshot> weatherLocations;
+size_t selectedLocationIndex = 0;
+
+// Batch tracking: the ESP32 sends "N,<count>" and then that many "L," lines.
+int expectedCount = 0;
+int receivedCount = 0;
 
 struct DebouncedButton {
   uint8_t pin;
@@ -97,7 +87,7 @@ void drawBearAsset(const BearAsset &asset, int16_t x, int16_t y,
 }
 
 WeatherOutfit chooseOutfit(const WeatherSnapshot &weather) {
-  if (weather.precipitationIn >= 0.01f) {
+  if (weather.hasPrecipitation) {
     return WeatherOutfit::Rain;
   }
   if (weather.temperatureF >= 80.0f) {
@@ -206,8 +196,7 @@ void drawWeatherPanel(const WeatherSnapshot &weather) {
   tft.setCursor(LABEL_X, 173);
   tft.print("Precip");
   tft.setCursor(VALUE_X, 173);
-  tft.print(weather.precipitationIn, 2);
-  tft.print(" in");
+  tft.print(weather.hasPrecipitation ? "Yes" : "No");
 
   tft.setCursor(LABEL_X, 204);
   tft.print("Humidity");
@@ -237,18 +226,31 @@ void drawWeatherScreen(const WeatherSnapshot &weather) {
   drawBear(weather);
 }
 
+// Shown at startup until the first full batch arrives from the ESP32.
+void drawWaitingScreen() {
+  tft.fillScreen(BLACK);
+  tft.setTextColor(WHITE);
+  tft.setTextSize(2);
+  tft.setCursor(10, 140);
+  tft.print("Waiting for ESP32...");
+}
+
 void changeLocation(int8_t direction) {
+  if (weatherLocations.empty()) return;  // nothing to show yet
+  const size_t count = weatherLocations.size();
   if (direction > 0) {
-    selectedLocationIndex = (selectedLocationIndex + 1) % LOCATION_COUNT;
-  } else if (selectedLocationIndex == 0) {
-    selectedLocationIndex = LOCATION_COUNT - 1;
-  } else {
+    selectedLocationIndex = (selectedLocationIndex + 1) % count;
+  } 
+  else if (selectedLocationIndex == 0) {
+    selectedLocationIndex = count - 1;
+  } 
+  else {
     --selectedLocationIndex;
   }
 
   Serial.print("Selected location: ");
-  Serial.println(WEATHER_LOCATIONS[selectedLocationIndex].city);
-  drawWeatherScreen(WEATHER_LOCATIONS[selectedLocationIndex]);
+  Serial.println(weatherLocations[selectedLocationIndex].city);
+  drawWeatherScreen(weatherLocations[selectedLocationIndex]);
 }
 
 void updateButton(DebouncedButton &button, int8_t direction) {
@@ -276,15 +278,68 @@ void checkLocationButtons() {
   updateButton(previousButton, -1);
 }
 
-void processMessage(const char *message) {
+// NOTE: cities are matched by name, so two locations with the same city name will collide
+void storeWeather(const WeatherSnapshot &incoming) {
+  for (WeatherSnapshot &existing : weatherLocations) {
+    if (strcmp(existing.city, incoming.city) == 0) {
+      existing = incoming;
+      return;
+    }
+  }
+  weatherLocations.push_back(incoming);
+}
+
+// "N,<count>" -> a new batch is starting
+void handleCountLine(char *line) {
+  strtok(line, ",");  // skip the "N"
+  const char *count = strtok(NULL, ",");
+  if (!count) return;
+
+  expectedCount = atoi(count);
+  receivedCount = 0;
+}
+
+// "L,<city>,<country>,<time>,<tempF>,<lowF>,<highF>,<precip 0/1>,<humidity>,<isDay 0/1>"
+void handleLocationLine(char *line) {
+  strtok(line, ",");  // skip the "L"
+  const char *city     = strtok(NULL, ",");
+  const char *country  = strtok(NULL, ",");
+  const char *time     = strtok(NULL, ",");
+  const char *temp     = strtok(NULL, ",");
+  const char *low      = strtok(NULL, ",");
+  const char *high     = strtok(NULL, ",");
+  const char *precip   = strtok(NULL, ",");
+  const char *humidity = strtok(NULL, ",");
+  const char *isDay    = strtok(NULL, ",");
+
+  WeatherSnapshot w = {};  // zeroed, so the strncpy below always ends in '\0'
+  strncpy(w.city, city, sizeof(w.city) - 1);
+  strncpy(w.country, country, sizeof(w.country) - 1);
+  strncpy(w.localTime, time, sizeof(w.localTime) - 1);
+  w.temperatureF = atof(temp);
+  w.lowF = atof(low);
+  w.highF = atof(high);
+  w.hasPrecipitation = atoi(precip) == 1;
+  w.humidityPercent = atoi(humidity);
+  w.isDay = atoi(isDay) == 1;
+
+  storeWeather(w);
+
+  ++receivedCount;
+  if (receivedCount == expectedCount) {
+    drawWeatherScreen(weatherLocations[selectedLocationIndex]);
+  }
+}
+
+void processMessage(char *message) {
   Serial.print("ESP32 -> Nano: ");
   Serial.println(message);
-
-  if (strncmp(message, "ESP32_", 6) == 0) {
-    lastResponseAt = millis();
-    ++packetsReceived;
-    strncpy(lastMessage, message, sizeof(lastMessage) - 1);
-    lastMessage[sizeof(lastMessage) - 1] = '\0';
+  lastResponseAt = millis();
+  
+  if (message[0] == 'N') {
+    handleCountLine(message);
+  } else if (message[0] == 'L') {
+    handleLocationLine(message);
   }
 }
 
@@ -312,7 +367,7 @@ void setup() {
 
   tft.begin(0x8357);
   tft.setRotation(1);
-  drawWeatherScreen(WEATHER_LOCATIONS[selectedLocationIndex]);
+  drawWaitingScreen();
 
   Esp32Link.println("NANO_READY");
 }

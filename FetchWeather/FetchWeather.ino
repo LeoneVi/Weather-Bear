@@ -13,8 +13,8 @@ const char *API_TAIL =
   "&timezone=auto&forecast_days=1"
   "&wind_speed_unit=mph&temperature_unit=fahrenheit&precipitation_unit=inch";
 
- const unsigned long FETCH_INTERVAL_MS = 15UL * 60UL * 1000UL;  // 15 minutes
-//const unsigned long FETCH_INTERVAL_MS = 30UL * 1000UL;  // 30 secs FOR TESTING
+//const unsigned long FETCH_INTERVAL_MS = 15UL * 60UL * 1000UL;  // 15 minutes
+const unsigned long FETCH_INTERVAL_MS = 60UL * 1000UL;  // 60 secs FOR TESTING
 const unsigned long RETRY_INTERVAL_MS = 30UL * 1000UL;
 
 constexpr int NANO_RX_PIN = 16;
