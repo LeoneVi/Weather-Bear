@@ -90,7 +90,7 @@ WeatherOutfit chooseOutfit(const WeatherSnapshot &weather) {
   if (weather.hasPrecipitation) {
     return WeatherOutfit::Rain;
   }
-  if (weather.temperatureF >= 80.0f) {
+  if (weather.temperatureF >= 70.0f) {
     return WeatherOutfit::Hot;
   }
   if (weather.temperatureF <= 32.0f) {
