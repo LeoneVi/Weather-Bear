@@ -2,7 +2,7 @@
 #include <HardwareSerial.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
-#include "../arduino_secrets.h"
+#include "../../arduino_secrets.h"
 
 constexpr int NANO_RX_PIN = 16; // ESP32 receives from Nano D1/TX
 constexpr int NANO_TX_PIN = 17; // ESP32 transmits to Nano D0/RX

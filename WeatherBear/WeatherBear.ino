@@ -21,7 +21,6 @@
 
 constexpr uint32_t USB_BAUD = 115200;
 constexpr uint32_t LINK_BAUD = 9600;
-constexpr uint32_t PING_INTERVAL_MS = 1000;
 constexpr uint32_t LINK_TIMEOUT_MS = 3000;
 constexpr int16_t BANNER_HEIGHT = 54;
 constexpr uint8_t NEXT_BUTTON_PIN = 10;
@@ -38,11 +37,8 @@ arduino::UART Esp32Link(D1, D0);
 char receiveBuffer[64];
 size_t receiveLength = 0;
 char lastMessage[64] = "No response yet";
-uint32_t pingSequence = 0;
 uint32_t packetsReceived = 0;
-uint32_t lastPingAt = 0;
 uint32_t lastResponseAt = 0;
-uint32_t lastPongAt = 0;
 
 enum class WeatherOutfit : uint8_t {
   Normal,
@@ -286,15 +282,6 @@ void processMessage(const char *message) {
 
   if (strncmp(message, "ESP32_", 6) == 0) {
     lastResponseAt = millis();
-    if (strncmp(message, "ESP32_PING:", 11) == 0) {
-      Esp32Link.print("NANO_PONG:");
-      Esp32Link.println(message + 11);
-      Serial.print("Nano -> ESP32: NANO_PONG:");
-      Serial.println(message + 11);
-    }
-    if (strncmp(message, "ESP32_PONG:", 11) == 0) {
-      lastPongAt = lastResponseAt;
-    }
     ++packetsReceived;
     strncpy(lastMessage, message, sizeof(lastMessage) - 1);
     lastMessage[sizeof(lastMessage) - 1] = '\0';
@@ -317,19 +304,6 @@ void readEsp32() {
   }
 }
 
-void sendPing() {
-  if (static_cast<uint32_t>(millis() - lastPingAt) < PING_INTERVAL_MS) {
-    return;
-  }
-
-  lastPingAt = millis();
-  ++pingSequence;
-  Esp32Link.print("NANO_PING:");
-  Esp32Link.println(pingSequence);
-  Serial.print("Nano -> ESP32: NANO_PING:");
-  Serial.println(pingSequence);
-}
-
 void setup() {
   Serial.begin(USB_BAUD);
   Esp32Link.begin(LINK_BAUD); // Nano D1/TX and D0/RX
@@ -345,6 +319,5 @@ void setup() {
 
 void loop() {
   readEsp32();
-  sendPing();
   checkLocationButtons();
 }
