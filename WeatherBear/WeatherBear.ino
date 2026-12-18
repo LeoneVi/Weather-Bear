@@ -27,6 +27,10 @@ constexpr int16_t BANNER_HEIGHT = 54;
 constexpr uint8_t NEXT_BUTTON_PIN = 10;
 constexpr uint8_t PREVIOUS_BUTTON_PIN = 11;
 constexpr uint32_t BUTTON_DEBOUNCE_MS = 40;
+constexpr uint32_t RENDER_SETTLE_MS = 150;
+
+bool redrawPending = false;
+uint32_t lastSelectionChangeAt = 0;
 
 Adafruit_TFTLCD tft(LCD_CS, LCD_CD, LCD_WR, LCD_RD, LCD_RESET);
 
@@ -250,7 +254,10 @@ void changeLocation(int8_t direction) {
 
   Serial.print("Selected location: ");
   Serial.println(weatherLocations[selectedLocationIndex].city);
-  drawWeatherScreen(weatherLocations[selectedLocationIndex]);
+  
+  // buffer between button presses
+  redrawPending = true;
+  lastSelectionChangeAt = millis();
 }
 
 void updateButton(DebouncedButton &button, int8_t direction) {
@@ -276,6 +283,14 @@ void updateButton(DebouncedButton &button, int8_t direction) {
 void checkLocationButtons() {
   updateButton(nextButton, 1);
   updateButton(previousButton, -1);
+}
+
+void serviceDisplay() {
+  if (!redrawPending) return;
+  if (static_cast<uint32_t>(millis() - lastSelectionChangeAt) < RENDER_SETTLE_MS) return;
+
+  redrawPending = false;
+  drawWeatherScreen(weatherLocations[selectedLocationIndex]);  // or showWeather(...) if you keep the split
 }
 
 // NOTE: cities are matched by name, so two locations with the same city name will collide
@@ -327,6 +342,7 @@ void handleLocationLine(char *line) {
 
   ++receivedCount;
   if (receivedCount == expectedCount) {
+    redrawPending = false;
     drawWeatherScreen(weatherLocations[selectedLocationIndex]);
   }
 }
@@ -375,4 +391,5 @@ void setup() {
 void loop() {
   readEsp32();
   checkLocationButtons();
+  serviceDisplay();
 }
