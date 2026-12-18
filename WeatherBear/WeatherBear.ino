@@ -342,6 +342,7 @@ void handleLocationLine(char *line) {
 
   ++receivedCount;
   if (receivedCount == expectedCount) {
+    redrawPending = false;
     drawWeatherScreen(weatherLocations[selectedLocationIndex]);
   }
 }
